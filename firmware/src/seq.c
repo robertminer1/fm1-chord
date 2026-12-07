@@ -42,7 +42,11 @@ static volatile uint8_t midi_hint;       /* MIDI IN played track n - 1, which is
 
 static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
 
-static uint32_t trk_midi_ch(uint32_t i) { return i % NTRK; }   /* MIDI channel 0..15 of track i (keys -> MIDI out) */
+/* USB MIDI OUT: the chord UI selects track 1's channel, tracks 2-4 follow
+ * consecutively (wrapping after channel 16). Zero-based MIDI status nibble.
+ * Default 0 preserves the existing channels 1-4. */
+static volatile uint8_t midi_out_base;
+static uint32_t trk_midi_ch(uint32_t i) { return (midi_out_base + i % NTRK) & 15u; }
 
 static int drum_track(const track_t *t) { return ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM; }
 
