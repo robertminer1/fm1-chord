@@ -230,6 +230,22 @@ static void hui_track_init(track_t *t)
  * the key inversions and locks. Saving: the project slot (ui.c project_save: sounds, key, tempo, the Felucca
  * parameters) and this; loading: both, then hc_apply */
 #define HCP_MAGIC 0x48435033u                           /* "HCP3": hc_trk_t grew res */
+/* HCP3 has 256 stored bytes but its legacy trailing fields extend past that
+ * capacity. Bound accesses instead of overrunning the preset or hc_live. The
+ * MIDI channel encoding is in the already-stored track entries above this
+ * truncation, so it needs no new flash record format. */
+static void hc_preset_put(uint8_t *b, uint32_t *k, uint8_t v)
+{
+    if (*k < HC_PRESET_BYTES)
+        b[*k] = v;
+    (*k)++;
+}
+static uint8_t hc_preset_get(const uint8_t *b, uint32_t *k)
+{
+    uint8_t v = *k < HC_PRESET_BYTES ? b[*k] : 0u;
+    (*k)++;
+    return v;
+}
 static void hc_preset_pack(uint8_t *b)
 {
     uint32_t i, k = 4;
@@ -244,14 +260,14 @@ static void hc_preset_pack(uint8_t *b)
         memcpy(b + k, &saved, sizeof saved);
     }
     for (i = 0; i < 27u; i++)
-        b[k++] = hc.inv[i];
+        hc_preset_put(b, &k, hc.inv[i]);
     for (i = 0; i < 27u; i++) {
-        b[k++] = hc.lock[i].on;
-        b[k++] = hc.lock[i].q;
-        b[k++] = (uint8_t)hc.lock[i].roff;
+        hc_preset_put(b, &k, hc.lock[i].on);
+        hc_preset_put(b, &k, hc.lock[i].q);
+        hc_preset_put(b, &k, (uint8_t)hc.lock[i].roff);
     }
-    b[k++] = hui.midi_in;
-    b[k++] = hui.out_line;
+    hc_preset_put(b, &k, hui.midi_in);
+    hc_preset_put(b, &k, hui.out_line);
 }
 static int hc_preset_unpack(const uint8_t *b)
 {
@@ -269,14 +285,14 @@ static int hc_preset_unpack(const uint8_t *b)
         }
     }
     for (i = 0; i < 27u; i++)
-        hc.inv[i] = (uint8_t)(b[k++] % 3u);
+        hc.inv[i] = (uint8_t)(hc_preset_get(b, &k) % 3u);
     for (i = 0; i < 27u; i++) {
-        hc.lock[i].on = (uint8_t)(b[k++] & 1u);
-        hc.lock[i].q = (uint8_t)(b[k++] % HQ_COUNT);
-        hc.lock[i].roff = (int8_t)b[k++];
+        hc.lock[i].on = (uint8_t)(hc_preset_get(b, &k) & 1u);
+        hc.lock[i].q = (uint8_t)(hc_preset_get(b, &k) % HQ_COUNT);
+        hc.lock[i].roff = (int8_t)hc_preset_get(b, &k);
     }
-    hui.midi_in = b[k++] & 1u;
-    hui.out_line = b[k++] & 1u;
+    hui.midi_in = hc_preset_get(b, &k) & 1u;
+    hui.out_line = hc_preset_get(b, &k) & 1u;
     return 1;
 }
 /* The live state across power-off, as the chord machine keeps its sound, effects, mode, inversions and locks
