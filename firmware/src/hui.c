@@ -58,7 +58,7 @@ enum { HU_HOME, HU_KEY, HU_SOUND, HU_MODE, HU_PRESET, HU_LOOP, HU_PICK, HU_N }; 
 enum { RL_L1, RL_L2, RL_L3, RL_L4, RL_BARS, RL_METRO, RL_CLEAR, RL_N };   /* (RL_L1 + HCL_LAYERS - 1 = RL_L4) */
 enum { RK_KEY, RK_OCT, RK_SCALE, RK_LAYOUT, RK_JOY, RK_BASS, RK_VOICES, RK_VLEAD, RK_RANDOM, RK_N };
 enum { RS_SOUND, RS_ENV, RS_ATK, RS_REL, RS_FILT, RS_CUT, RS_RES, RS_HP, RS_REV, RS_DLY, RS_CHO, RS_FLG, RS_TREM, RS_LFO,
-       RS_GLIDE, RS_DRIVE, RS_TAPE, RS_STEREO, RS_SPK, RS_OUT, RS_MIDIIN, RS_RANDOM, RS_N };
+       RS_GLIDE, RS_DRIVE, RS_TAPE, RS_STEREO, RS_SPK, RS_OUT, RS_MIDIIN, RS_MIDIOUT, RS_RANDOM, RS_N };
 enum { RM_MODE, RM_BPM, RM_STRUM, RM_APAT, RM_ARATE, RM_ALAYER, RM_SEQLEN, RM_KIT, RM_DLSTYLE, RM_DLVAR, RM_SONG, RM_DIFF,
        RM_SPEED, RM_LEVEL, RM_RANDOM, RM_N };
 #define HC_BLUE RGB(80, 150, 255)
@@ -70,7 +70,7 @@ static const char *const RK_LABEL[RK_N] = {"KEY", "OCTAVE", "SCALE", "LAYOUT", "
                                            "RANDOMIZE ALL"};
 static const char *const RS_LABEL[RS_N] = {"SOUND", "ENVELOPE", "ATTACK", "RELEASE", "FILTER WHEEL", "CUTOFF", "RESONANCE", "HI-PASS",
                                            "REVERB", "DELAY", "CHORUS", "FLANGER", "TREMOLO", "LFO", "GLIDE", "DRIVE", "TAPE",
-                                           "STEREO", "SPEAKER", "OUT LEVEL", "MIDI IN", "RANDOMIZE SOUND"};
+                                           "STEREO", "SPEAKER", "OUT LEVEL", "MIDI IN", "MIDI OUT", "RANDOMIZE SOUND"};
 static const char *const RM_LABEL[RM_N] = {"MODE", "TEMPO", "STRUM SPEED", "ARP PATTERN", "ARP RATE", "ARP LAYER",
                                            "SEQ LENGTH", "DRUM KIT", "LOOP STYLE", "LOOP VARIATION", "HIRO SONG", "DIFFICULTY",
                                            "PRACTICE SPEED", "EAR LEVEL", "RANDOMIZE PATTERN"};
@@ -246,6 +246,7 @@ static void hc_preset_pack(uint8_t *b)
     }
     b[k++] = hui.midi_in;
     b[k++] = hui.out_line;
+    b[k++] = midi_out_base; /* 0=CH 1, legacy zero padding preserves prior defaults */
 }
 static int hc_preset_unpack(const uint8_t *b)
 {
@@ -264,6 +265,7 @@ static int hc_preset_unpack(const uint8_t *b)
     }
     hui.midi_in = b[k++] & 1u;
     hui.out_line = b[k++] & 1u;
+    midi_out_base = b[k++] & 15u;
     return 1;
 }
 /* The live state across power-off, as the chord machine keeps its sound, effects, mode, inversions and locks
@@ -433,6 +435,7 @@ static int hui_row_value(uint32_t screen, uint32_t row, char *b)
         case RS_SPK: str_cpy(b, HC_SPK_NAME[settings.lowcut % 3u], 16); break;
         case RS_OUT: str_cpy(b, HC_OUT_NAME[hui.out_line & 1u], 16); break;
         case RS_MIDIIN: str_cpy(b, hui.midi_in ? "ON" : "OFF", 16); break;
+        case RS_MIDIOUT: fmt_int(b, midi_out_base + 1u); break;
         default: return 1;
         }
         return 0;
@@ -526,6 +529,7 @@ static void hui_row_change(uint32_t screen, uint32_t row, int32_t d)
         case RS_SPK: settings.lowcut = hui_cycle(settings.lowcut, d, 3); fx_lowcut = (uint8_t)settings.lowcut; break;
         case RS_OUT: hui.out_line = (uint8_t)!hui.out_line; hcfx.line = hui.out_line; break;
         case RS_MIDIIN: hui.midi_in = (uint8_t)!hui.midi_in; break;
+        case RS_MIDIOUT: midi_out_base = (uint8_t)hui_cycle(midi_out_base, d, 16u); break;
         default: hui_random_sound(); return;
         }
         break;
