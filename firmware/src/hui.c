@@ -256,7 +256,8 @@ static void hc_preset_pack(uint8_t *b)
         /* MIDI OUT channel lives in unused stereo bits; the marker (bit 7
          * on track 1) distinguishes new settings from existing HCP3 presets. */
         saved.stereo = (uint8_t)((saved.stereo & 1u) | ((midi_out_ch[i] & 15u) << 1) |
-                                 (i == 0u ? 0x80u : 0u));
+                                 (i == 0u ? (0x80u | ((hui.midi_in & 1u) << 5) |
+                                              ((hui.out_line & 1u) << 6)) : 0u));
         memcpy(b + k, &saved, sizeof saved);
     }
     for (i = 0; i < 27u; i++)
@@ -266,8 +267,6 @@ static void hc_preset_pack(uint8_t *b)
         hc_preset_put(b, &k, hc.lock[i].q);
         hc_preset_put(b, &k, (uint8_t)hc.lock[i].roff);
     }
-    hc_preset_put(b, &k, hui.midi_in);
-    hc_preset_put(b, &k, hui.out_line);
 }
 static int hc_preset_unpack(const uint8_t *b)
 {
@@ -279,6 +278,8 @@ static int hc_preset_unpack(const uint8_t *b)
         memcpy(&hc.t[i], b + k, sizeof(hc_trk_t));
     {
         uint32_t has_midi_out = (hc.t[0].stereo & 0x80u) != 0u;
+        hui.midi_in = has_midi_out ? (hc.t[0].stereo >> 5) & 1u : 0u;
+        hui.out_line = has_midi_out ? (hc.t[0].stereo >> 6) & 1u : 0u;
         for (i = 0; i < NTRK; i++) {
             midi_out_ch[i] = (uint8_t)(has_midi_out ? (hc.t[i].stereo >> 1) & 15u : i);
             hc.t[i].stereo &= 1u; /* restore boolean stereo state */
@@ -291,8 +292,6 @@ static int hc_preset_unpack(const uint8_t *b)
         hc.lock[i].q = (uint8_t)(hc_preset_get(b, &k) % HQ_COUNT);
         hc.lock[i].roff = (int8_t)hc_preset_get(b, &k);
     }
-    hui.midi_in = hc_preset_get(b, &k) & 1u;
-    hui.out_line = hc_preset_get(b, &k) & 1u;
     return 1;
 }
 /* The live state across power-off, as the chord machine keeps its sound, effects, mode, inversions and locks
