@@ -246,6 +246,8 @@ static uint8_t hc_preset_get(const uint8_t *b, uint32_t *k)
     (*k)++;
     return v;
 }
+typedef char hc_preset_track_area_must_fit[
+    4u + NTRK * sizeof(hc_trk_t) <= HC_PRESET_BYTES ? 1 : -1];
 static void hc_preset_pack(uint8_t *b)
 {
     uint32_t i, k = 4;
@@ -557,6 +559,12 @@ static void hui_row_change(uint32_t screen, uint32_t row, int32_t d)
         case RS_MIDIIN: hui.midi_in = (uint8_t)!hui.midi_in; break;
         case RS_MIDIOUT: {
             uint32_t t = trk_index(TSEL);
+            /* Avoid switching the channel underneath held notes, since
+             * their later Note Off must reach the original destination. */
+            if (song.playing || fm1_in.notes || hc.nheld || hc.latched) {
+                hui_say("RELEASE NOTES");
+                return;
+            }
             midi_out_ch[t] = (uint8_t)hui_cycle(midi_out_ch[t], d, 16u);
             break;
         }
