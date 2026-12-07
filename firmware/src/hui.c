@@ -235,8 +235,14 @@ static void hc_preset_pack(uint8_t *b)
     uint32_t i, k = 4;
     memset(b, 0, HC_PRESET_BYTES);
     memcpy(b, &(uint32_t){HCP_MAGIC}, 4);
-    for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t))
-        memcpy(b + k, &hc.t[i], sizeof(hc_trk_t));
+    for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t)) {
+        hc_trk_t saved = hc.t[i];
+        /* Store the MIDI OUT base in spare bits of track 1's boolean stereo
+         * byte. Older HCP3 presets stored only 0/1 here, so decode as CH 1. */
+        if (i == 0u)
+            saved.stereo = (uint8_t)((saved.stereo & 1u) | (midi_out_base << 1));
+        memcpy(b + k, &saved, sizeof saved);
+    }
     for (i = 0; i < 27u; i++)
         b[k++] = hc.inv[i];
     for (i = 0; i < 27u; i++) {
@@ -246,7 +252,6 @@ static void hc_preset_pack(uint8_t *b)
     }
     b[k++] = hui.midi_in;
     b[k++] = hui.out_line;
-    b[k++] = midi_out_base; /* 0=CH 1, legacy zero padding preserves prior defaults */
 }
 static int hc_preset_unpack(const uint8_t *b)
 {
@@ -256,6 +261,8 @@ static int hc_preset_unpack(const uint8_t *b)
         return 0;
     for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t))
         memcpy(&hc.t[i], b + k, sizeof(hc_trk_t));
+    midi_out_base = (hc.t[0].stereo >> 1) & 15u;
+    hc.t[0].stereo &= 1u; /* do not leak saved channel bits into stereo setting */
     for (i = 0; i < 27u; i++)
         hc.inv[i] = (uint8_t)(b[k++] % 3u);
     for (i = 0; i < 27u; i++) {
@@ -265,7 +272,6 @@ static int hc_preset_unpack(const uint8_t *b)
     }
     hui.midi_in = b[k++] & 1u;
     hui.out_line = b[k++] & 1u;
-    midi_out_base = b[k++] & 15u;
     return 1;
 }
 /* The live state across power-off, as the chord machine keeps its sound, effects, mode, inversions and locks
