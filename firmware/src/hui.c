@@ -237,10 +237,10 @@ static void hc_preset_pack(uint8_t *b)
     memcpy(b, &(uint32_t){HCP_MAGIC}, 4);
     for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t)) {
         hc_trk_t saved = hc.t[i];
-        /* Store the MIDI OUT base in spare bits of track 1's boolean stereo
-         * byte. Older HCP3 presets stored only 0/1 here, so decode as CH 1. */
-        if (i == 0u)
-            saved.stereo = (uint8_t)((saved.stereo & 1u) | (midi_out_base << 1));
+        /* MIDI OUT channel lives in unused stereo bits; the marker (bit 7
+         * on track 1) distinguishes new settings from existing HCP3 presets. */
+        saved.stereo = (uint8_t)((saved.stereo & 1u) | ((midi_out_ch[i] & 15u) << 1) |
+                                 (i == 0u ? 0x80u : 0u));
         memcpy(b + k, &saved, sizeof saved);
     }
     for (i = 0; i < 27u; i++)
@@ -261,8 +261,13 @@ static int hc_preset_unpack(const uint8_t *b)
         return 0;
     for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t))
         memcpy(&hc.t[i], b + k, sizeof(hc_trk_t));
-    midi_out_base = (hc.t[0].stereo >> 1) & 15u;
-    hc.t[0].stereo &= 1u; /* do not leak saved channel bits into stereo setting */
+    {
+        uint32_t has_midi_out = (hc.t[0].stereo & 0x80u) != 0u;
+        for (i = 0; i < NTRK; i++) {
+            midi_out_ch[i] = (uint8_t)(has_midi_out ? (hc.t[i].stereo >> 1) & 15u : i);
+            hc.t[i].stereo &= 1u; /* restore boolean stereo state */
+        }
+    }
     for (i = 0; i < 27u; i++)
         hc.inv[i] = (uint8_t)(b[k++] % 3u);
     for (i = 0; i < 27u; i++) {
@@ -441,7 +446,7 @@ static int hui_row_value(uint32_t screen, uint32_t row, char *b)
         case RS_SPK: str_cpy(b, HC_SPK_NAME[settings.lowcut % 3u], 16); break;
         case RS_OUT: str_cpy(b, HC_OUT_NAME[hui.out_line & 1u], 16); break;
         case RS_MIDIIN: str_cpy(b, hui.midi_in ? "ON" : "OFF", 16); break;
-        case RS_MIDIOUT: fmt_int(b, midi_out_base + 1u); break;
+        case RS_MIDIOUT: fmt_int(b, trk_midi_ch(trk_index(TSEL)) + 1u); break;
         default: return 1;
         }
         return 0;
@@ -535,7 +540,11 @@ static void hui_row_change(uint32_t screen, uint32_t row, int32_t d)
         case RS_SPK: settings.lowcut = hui_cycle(settings.lowcut, d, 3); fx_lowcut = (uint8_t)settings.lowcut; break;
         case RS_OUT: hui.out_line = (uint8_t)!hui.out_line; hcfx.line = hui.out_line; break;
         case RS_MIDIIN: hui.midi_in = (uint8_t)!hui.midi_in; break;
-        case RS_MIDIOUT: midi_out_base = (uint8_t)hui_cycle(midi_out_base, d, 16u); break;
+        case RS_MIDIOUT: {
+            uint32_t t = trk_index(TSEL);
+            midi_out_ch[t] = (uint8_t)hui_cycle(midi_out_ch[t], d, 16u);
+            break;
+        }
         default: hui_random_sound(); return;
         }
         break;
