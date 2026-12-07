@@ -58,7 +58,7 @@ enum { HU_HOME, HU_KEY, HU_SOUND, HU_MODE, HU_PRESET, HU_LOOP, HU_PICK, HU_N }; 
 enum { RL_L1, RL_L2, RL_L3, RL_L4, RL_BARS, RL_METRO, RL_CLEAR, RL_N };   /* (RL_L1 + HCL_LAYERS - 1 = RL_L4) */
 enum { RK_KEY, RK_OCT, RK_SCALE, RK_LAYOUT, RK_JOY, RK_BASS, RK_VOICES, RK_VLEAD, RK_RANDOM, RK_N };
 enum { RS_SOUND, RS_ENV, RS_ATK, RS_REL, RS_FILT, RS_CUT, RS_RES, RS_HP, RS_REV, RS_DLY, RS_CHO, RS_FLG, RS_TREM, RS_LFO,
-       RS_GLIDE, RS_DRIVE, RS_TAPE, RS_STEREO, RS_SPK, RS_OUT, RS_MIDIIN, RS_RANDOM, RS_N };
+       RS_GLIDE, RS_DRIVE, RS_TAPE, RS_STEREO, RS_SPK, RS_OUT, RS_MIDIIN, RS_MIDIOUT, RS_RANDOM, RS_N };
 enum { RM_MODE, RM_BPM, RM_STRUM, RM_APAT, RM_ARATE, RM_ALAYER, RM_SEQLEN, RM_KIT, RM_DLSTYLE, RM_DLVAR, RM_SONG, RM_DIFF,
        RM_SPEED, RM_LEVEL, RM_RANDOM, RM_N };
 #define HC_BLUE RGB(80, 150, 255)
@@ -70,7 +70,7 @@ static const char *const RK_LABEL[RK_N] = {"KEY", "OCTAVE", "SCALE", "LAYOUT", "
                                            "RANDOMIZE ALL"};
 static const char *const RS_LABEL[RS_N] = {"SOUND", "ENVELOPE", "ATTACK", "RELEASE", "FILTER WHEEL", "CUTOFF", "RESONANCE", "HI-PASS",
                                            "REVERB", "DELAY", "CHORUS", "FLANGER", "TREMOLO", "LFO", "GLIDE", "DRIVE", "TAPE",
-                                           "STEREO", "SPEAKER", "OUT LEVEL", "MIDI IN", "RANDOMIZE SOUND"};
+                                           "STEREO", "SPEAKER", "OUT LEVEL", "MIDI IN", "MIDI OUT", "RANDOMIZE SOUND"};
 static const char *const RM_LABEL[RM_N] = {"MODE", "TEMPO", "STRUM SPEED", "ARP PATTERN", "ARP RATE", "ARP LAYER",
                                            "SEQ LENGTH", "DRUM KIT", "LOOP STYLE", "LOOP VARIATION", "HIRO SONG", "DIFFICULTY",
                                            "PRACTICE SPEED", "EAR LEVEL", "RANDOMIZE PATTERN"};
@@ -230,22 +230,45 @@ static void hui_track_init(track_t *t)
  * the key inversions and locks. Saving: the project slot (ui.c project_save: sounds, key, tempo, the Felucca
  * parameters) and this; loading: both, then hc_apply */
 #define HCP_MAGIC 0x48435033u                           /* "HCP3": hc_trk_t grew res */
+/* HCP3 has 256 stored bytes but its legacy trailing fields extend past that
+ * capacity. Bound accesses instead of overrunning the preset or hc_live. The
+ * MIDI channel encoding is in the already-stored track entries above this
+ * truncation, so it needs no new flash record format. */
+static void hc_preset_put(uint8_t *b, uint32_t *k, uint8_t v)
+{
+    if (*k < HC_PRESET_BYTES)
+        b[*k] = v;
+    (*k)++;
+}
+static uint8_t hc_preset_get(const uint8_t *b, uint32_t *k)
+{
+    uint8_t v = *k < HC_PRESET_BYTES ? b[*k] : 0u;
+    (*k)++;
+    return v;
+}
+typedef char hc_preset_track_area_must_fit[
+    4u + NTRK * sizeof(hc_trk_t) <= HC_PRESET_BYTES ? 1 : -1];
 static void hc_preset_pack(uint8_t *b)
 {
     uint32_t i, k = 4;
     memset(b, 0, HC_PRESET_BYTES);
     memcpy(b, &(uint32_t){HCP_MAGIC}, 4);
-    for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t))
-        memcpy(b + k, &hc.t[i], sizeof(hc_trk_t));
-    for (i = 0; i < 27u; i++)
-        b[k++] = hc.inv[i];
-    for (i = 0; i < 27u; i++) {
-        b[k++] = hc.lock[i].on;
-        b[k++] = hc.lock[i].q;
-        b[k++] = (uint8_t)hc.lock[i].roff;
+    for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t)) {
+        hc_trk_t saved = hc.t[i];
+        /* MIDI OUT channel lives in unused stereo bits; the marker (bit 7
+         * on track 1) distinguishes new settings from existing HCP3 presets. */
+        saved.stereo = (uint8_t)((saved.stereo & 1u) | ((midi_out_ch[i] & 15u) << 1) |
+                                 (i == 0u ? (0x80u | ((hui.midi_in & 1u) << 5) |
+                                              ((hui.out_line & 1u) << 6)) : 0u));
+        memcpy(b + k, &saved, sizeof saved);
     }
-    b[k++] = hui.midi_in;
-    b[k++] = hui.out_line;
+    for (i = 0; i < 27u; i++)
+        hc_preset_put(b, &k, hc.inv[i]);
+    for (i = 0; i < 27u; i++) {
+        hc_preset_put(b, &k, hc.lock[i].on);
+        hc_preset_put(b, &k, hc.lock[i].q);
+        hc_preset_put(b, &k, (uint8_t)hc.lock[i].roff);
+    }
 }
 static int hc_preset_unpack(const uint8_t *b)
 {
@@ -255,15 +278,22 @@ static int hc_preset_unpack(const uint8_t *b)
         return 0;
     for (i = 0; i < NTRK; i++, k += sizeof(hc_trk_t))
         memcpy(&hc.t[i], b + k, sizeof(hc_trk_t));
-    for (i = 0; i < 27u; i++)
-        hc.inv[i] = (uint8_t)(b[k++] % 3u);
-    for (i = 0; i < 27u; i++) {
-        hc.lock[i].on = (uint8_t)(b[k++] & 1u);
-        hc.lock[i].q = (uint8_t)(b[k++] % HQ_COUNT);
-        hc.lock[i].roff = (int8_t)b[k++];
+    {
+        uint32_t has_midi_out = (hc.t[0].stereo & 0x80u) != 0u;
+        hui.midi_in = has_midi_out ? (hc.t[0].stereo >> 5) & 1u : 0u;
+        hui.out_line = has_midi_out ? (hc.t[0].stereo >> 6) & 1u : 0u;
+        for (i = 0; i < NTRK; i++) {
+            midi_out_ch[i] = (uint8_t)(has_midi_out ? (hc.t[i].stereo >> 1) & 15u : i);
+            hc.t[i].stereo &= 1u; /* restore boolean stereo state */
+        }
     }
-    hui.midi_in = b[k++] & 1u;
-    hui.out_line = b[k++] & 1u;
+    for (i = 0; i < 27u; i++)
+        hc.inv[i] = (uint8_t)(hc_preset_get(b, &k) % 3u);
+    for (i = 0; i < 27u; i++) {
+        hc.lock[i].on = (uint8_t)(hc_preset_get(b, &k) & 1u);
+        hc.lock[i].q = (uint8_t)(hc_preset_get(b, &k) % HQ_COUNT);
+        hc.lock[i].roff = (int8_t)hc_preset_get(b, &k);
+    }
     return 1;
 }
 /* The live state across power-off, as the chord machine keeps its sound, effects, mode, inversions and locks
@@ -433,6 +463,7 @@ static int hui_row_value(uint32_t screen, uint32_t row, char *b)
         case RS_SPK: str_cpy(b, HC_SPK_NAME[settings.lowcut % 3u], 16); break;
         case RS_OUT: str_cpy(b, HC_OUT_NAME[hui.out_line & 1u], 16); break;
         case RS_MIDIIN: str_cpy(b, hui.midi_in ? "ON" : "OFF", 16); break;
+        case RS_MIDIOUT: fmt_int(b, trk_midi_ch(trk_index(TSEL)) + 1u); break;
         default: return 1;
         }
         return 0;
@@ -526,6 +557,17 @@ static void hui_row_change(uint32_t screen, uint32_t row, int32_t d)
         case RS_SPK: settings.lowcut = hui_cycle(settings.lowcut, d, 3); fx_lowcut = (uint8_t)settings.lowcut; break;
         case RS_OUT: hui.out_line = (uint8_t)!hui.out_line; hcfx.line = hui.out_line; break;
         case RS_MIDIIN: hui.midi_in = (uint8_t)!hui.midi_in; break;
+        case RS_MIDIOUT: {
+            uint32_t t = trk_index(TSEL);
+            /* Avoid switching the channel underneath held notes, since
+             * their later Note Off must reach the original destination. */
+            if (song.playing || fm1_in.notes || hc.nheld || hc.latched) {
+                hui_say("RELEASE NOTES");
+                return;
+            }
+            midi_out_ch[t] = (uint8_t)hui_cycle(midi_out_ch[t], d, 16u);
+            break;
+        }
         default: hui_random_sound(); return;
         }
         break;

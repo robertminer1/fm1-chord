@@ -30,6 +30,15 @@ menu); tempo is on the mode menu and EDIT tapped three times. Chords over
 drums: record the drum loop into a looper layer; the drum screens show the loop to time it. Your
 settings come back after power-off. HOME held gives you Felucca's full synth underneath.
 
+**MIDI OUT channels (USB MIDI).** On the chord-machine UI, press **FX** to open
+**SOUND**, move **SELECT** to **MIDI OUT**, then use **OCT− / OCT+** to choose
+channel **1–16** for the currently selected track. Each of the four tracks has
+its own channel. Defaults remain **1, 2, 3, 4**; changing a channel affects
+both Note On and Note Off for keyboard/chord output. The choice is saved with
+the chord-machine preset and restored after power-off. Stop playback and
+release keys before changing channels (the menu enforces this).
+This sets **USB MIDI output**, not the TRS MIDI input channel.
+
 | | | |
 |---|---|---|
 | ![home](screenshots/home_c7.png) | ![slash chord](screenshots/home_slash.png) | ![inversion](screenshots/home_inverted.png) |

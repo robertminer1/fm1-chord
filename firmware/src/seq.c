@@ -42,7 +42,10 @@ static volatile uint8_t midi_hint;       /* MIDI IN played track n - 1, which is
 
 static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
 
-static uint32_t trk_midi_ch(uint32_t i) { return i % NTRK; }   /* MIDI channel 0..15 of track i (keys -> MIDI out) */
+/* MIDI OUT channels for tracks 1..4 (0..15); defaults preserve CH 1..4.
+ * The chord-machine SOUND menu edits the current track's channel. */
+static volatile uint8_t midi_out_ch[NTRK] = {0u, 1u, 2u, 3u};
+static uint32_t trk_midi_ch(uint32_t i) { return midi_out_ch[i % NTRK] & 15u; }
 
 static int drum_track(const track_t *t) { return ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM; }
 
